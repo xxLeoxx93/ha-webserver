@@ -197,7 +197,7 @@ class Archive:
             except (OSError, *BAD):
                 return send("Dokumentation nicht verfügbar.", code="503 Service Unavailable")
         if "system-admin" not in {g.strip() for g in groups}:
-            return send("Kein Zugriff auf diese Hausdokumentation.", code="403 Forbidden")
+            return send("Kein Zugriff.", code="403 Forbidden")
         if method == "POST":
             if env.get("HTTP_X_HA_WEBSERVER") != self.token:
                 return send("Bitte App neu öffnen.", code="403 Forbidden")
@@ -261,5 +261,5 @@ class Archive:
 if __name__ == "__main__":
     from waitress import serve
     os.umask(0o077)
-    serve(Archive("/data/verrenberg"), host="0.0.0.0", port=8099,
+    serve(Archive("/data/archive"), host="0.0.0.0", port=8099,
           threads=3, max_request_body_size=LIMIT+1, expose_tracebacks=False)
