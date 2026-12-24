@@ -1,0 +1,17 @@
+name: HA Webserver
+slug: ha_webserver
+description: Statische Website mit ZIP-Import, Vorschau und Wiederherstellung
+version: "1.2.0"
+arch: [amd64, aarch64]
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+ingress_stream: true
+panel_title: HA Webserver
+panel_icon: mdi:book-open-page-variant
+panel_admin: false
+options:
+  reader_id: ""
+schema:
+  reader_id: str

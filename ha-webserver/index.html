@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HA Webserver</title>
+<link rel="stylesheet" href="ui.css">
+<script defer src="ui.js"></script>
+</head>
+<body>
+<header>
+ <strong>HA Webserver</strong>
+ <span id="badge"></span>
+ <button id="toggle" hidden>Versionen</button>
+</header>
+<div id="message" role="status" hidden></div>
+<iframe title="Website" sandbox="allow-scripts allow-downloads allow-modals allow-popups" hidden></iframe>
+<main hidden>
+ <h1>Website-Archiv</h1>
+ <form>
+  <label for="file">Neue Fassung hochladen</label>
+  <p>Wähle ein Website-ZIP mit index.html auf der obersten Ebene. Nach der Prüfung wird sie aktiv. Frühere Fassungen bleiben erhalten.</p>
+  <input id="file" type="file" accept=".zip,application/zip" required>
+  <button class="primary">Prüfen und aktivieren</button>
+  <small>Nur vertrauenswürdige Website-Dateien · maximal 32 MiB</small>
+ </form>
+ <h2>Versionen</h2>
+ <p id="count"></p>
+ <section></section>
+</main>
+<dialog>
+ <h2 id="dialog-title">Version wiederherstellen?</h2>
+ <p id="question"></p>
+ <div><button id="cancel">Abbrechen</button><button id="confirm" class="primary">Wiederherstellen</button></div>
+</dialog>
+</body></html>

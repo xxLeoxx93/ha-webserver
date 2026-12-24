@@ -1,0 +1,99 @@
+"use strict";
+const $ = s => document.querySelector(s);
+const frame=$("iframe"), toggle=$("#toggle"), main=$("main"), message=$("#message");
+let state, pending, busy=false;
+function notice(text=""){message.hidden=!text;message.textContent=text}
+async function request(path,opts){
+  const res=await fetch("./"+path,opts);
+  if(!res.ok){
+    const text=await res.text();
+    throw Error(text.startsWith("<")?"Bitte Home Assistant neu öffnen.":text.slice(0,200));
+  }
+  return res;
+}
+function view(id){
+  notice();
+  const preview=id!==state.active;
+  main.hidden=true;
+  frame.hidden=false;
+  frame.src="./v/"+id+"/";
+  toggle.hidden=false;
+  toggle.textContent="Versionen";
+  $("#badge").textContent=(preview?"Vorschau ":"Aktiv ")+"V"+id;
+}
+function manage(){
+  notice();
+  frame.hidden=true;
+  main.hidden=false;
+  toggle.hidden=!state.active;
+  toggle.textContent="Zur Website";
+  $("#badge").textContent=state.active?"Aktiv V"+state.active:"";
+  $("section").replaceChildren();
+  const size=n=>(n/1048576).toLocaleString("de-DE",{maximumFractionDigits:2})+" MiB";
+  $("#count").textContent=state.versions.length?
+    state.versions.length+" gespeichert · "+size(state.versions.reduce((n,v)=>n+v.size,0)):"Noch keine Version gespeichert.";
+  for(const v of state.versions){
+    const row=document.createElement("article");
+    const active=v.id===state.active;
+    if(active)row.className="active";
+    const text=document.createElement("div");
+    const title=document.createElement("strong");
+    title.textContent="V"+v.id+(active?" · Aktiv":"");
+    const info=document.createElement("small");
+    info.textContent=new Date(v.date).toLocaleString("de-DE",{dateStyle:"medium",timeStyle:"short"})+" · "+size(v.size);
+    text.append(title,info);
+    const open=document.createElement("button");
+    open.textContent=active?"Öffnen":"Vorschau";
+    open.onclick=()=>view(v.id);
+    const link=document.createElement("a");
+    link.href="./v/"+v.id+"/export.zip";
+    link.download="website-v"+v.id+".zip";
+    link.textContent="ZIP laden";
+    row.append(text,open,link);
+    if(!active){
+      const restore=document.createElement("button");
+      restore.textContent="Wiederherstellen";
+      restore.onclick=()=>confirmAction("restore",v.id,"Wiederherstellen",
+        "V"+v.id+" wird die aktive Website. V"+state.active+" bleibt im Archiv.");
+      const remove=document.createElement("button");
+      remove.textContent="Löschen";
+      remove.onclick=()=>confirmAction("delete",v.id,"Löschen",
+        "V"+v.id+" und die zugehörige ZIP werden endgültig gelöscht.");
+      row.append(restore,remove);
+    }
+    $("section").append(row);
+  }
+}
+function confirmAction(action,id,label,question){
+  pending=action+"/"+id;
+  $("#dialog-title").textContent="Version "+label.toLowerCase()+"?";
+  $("#question").textContent=question;
+  $("#confirm").textContent=label;
+  $("dialog").showModal();
+}
+async function refresh(keepList=false){
+  state=await (await request("state")).json();
+  if(state.active && !keepList)view(state.active);else manage();
+}
+async function change(path,file){
+  if(busy)return;
+  busy=true;
+  document.querySelectorAll("button").forEach(b=>b.disabled=true);
+  notice(file?"ZIP wird geprüft …":"Version wird geprüft …");
+  try{
+    await request(path,{method:"POST",headers:{"X-HA-Webserver":state.token,"Content-Type":"application/zip"},body:file});
+    $("form").reset();
+    await refresh(path.startsWith("delete/"));
+  }catch(e){notice(e.message)}
+  finally{busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false)}
+}
+toggle.onclick=()=>main.hidden?manage():view(state.active);
+$("form").onsubmit=e=>{
+  e.preventDefault();
+  const file=$("#file").files[0];
+  if(!file || file.size>33554432)return notice("Bitte eine ZIP-Datei bis 32 MiB wählen.");
+  change("upload",file);
+};
+$("#cancel").onclick=()=>$("dialog").close();
+$("#confirm").onclick=()=>{$("dialog").close();change(pending)};
+refresh().catch(e=>notice(e.message));
