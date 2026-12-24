@@ -4,13 +4,15 @@ Host a static website inside Home Assistant OS through Ingress. Administrators c
 
 ## Install
 
-1. Copy the `ha-webserver` directory containing `config.yaml` and `Dockerfile` into the Home Assistant local apps folder (`/addons` in many installations).
-2. In **Settings → Apps → App store**, check for updates. Install and start **HA Webserver** under local apps.
-3. Open it through Home Assistant and upload a website ZIP. Enable the sidebar entry if desired.
+1. In Home Assistant open **Settings → Apps → App store → ⋮ → Repositories**.
+2. Add `https://github.com/xxLeoxx93/ha-webserver`.
+3. Install and start **HA Webserver**, then upload a website ZIP.
+
+To publish an update, raise `version` in `ha-webserver/config.yaml`, add a `CHANGELOG.md` entry and push.
 
 Ingress must provide authenticated user and group headers. Administrators manage the archive. Optionally set `reader_id` to a Home Assistant user ID to let that account open the active website. Only use trusted HTML and scripts. Include the app in HA backups to preserve its archive.
 
-The generic app has a new slug and starts with its own archive. To retain data in an existing local installation, back up the existing app and keep its existing slug when updating its files. The archive format and data path are compatible. Set the reader option before relying on an existing reader's access.
+An install from this repository is a separate app from a local copy and starts with an empty archive. Back up the local app, download the versions you want to keep and upload them again before removing it.
 
 ## Website ZIP
 
