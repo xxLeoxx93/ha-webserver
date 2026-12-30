@@ -13,11 +13,14 @@ import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
+from github_import import SyncError, configured, fetch_zip
+
 HERE = Path(__file__).parent
 MB = 1024 * 1024
 LIMIT = 32 * MB
 OPTIONS = Path("/data/options.json")
-READER_ID = json.loads(OPTIONS.read_bytes()).get("reader_id", "") if OPTIONS.exists() else ""
+SETTINGS = json.loads(OPTIONS.read_bytes()) if OPTIONS.exists() else {}
+READER_ID = SETTINGS.get("reader_id", "")
 INGRESS = "172.30.32.2"
 REQUIRED = {"index.html"}
 BAD = (ValueError, KeyError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error)
@@ -104,11 +107,13 @@ def atomic(path, data):
 
 
 class Archive:
-    def __init__(self, folder):
+    def __init__(self, folder, settings=None):
         self.root = Path(folder)
         self.root.mkdir(parents=True, exist_ok=True)
         self.manifest = self.root / "versions.json"
         self.lock = threading.Lock()
+        self.sync_lock = threading.Lock()
+        self.settings = SETTINGS if settings is None else settings
         self.token = secrets.token_hex(24)
         self.state = (json.loads(self.manifest.read_bytes()) if self.manifest.exists()
                       else {"active": None, "versions": []})
@@ -116,8 +121,10 @@ class Archive:
     def file(self, digest):
         return self.root / (digest + ".zip")
 
-    def change(self, data=None, number=None):
+    def change(self, data=None, number=None, expected_state=None):
         with self.lock:
+            if expected_state is not None and self.state is not expected_state:
+                raise SyncError("Archiv wurde zwischenzeitlich geändert. Bitte erneut versuchen.")
             versions = self.state["versions"]
             if data is not None:
                 digest = hashlib.sha256(data).hexdigest()
@@ -125,6 +132,10 @@ class Archive:
                 with zipfile.ZipFile(io.BytesIO(data)) as archive:
                     render_document(archive)
                 entry = next((v for v in versions if v["sha"] == digest), None)
+                if (entry is not None and self.state["active"] == entry["id"]
+                        and self.file(digest).exists()
+                        and hashlib.sha256(self.file(digest).read_bytes()).hexdigest() == digest):
+                    return False
                 if entry is None:
                     next_id = self.state.get("next_id", max((v["id"] for v in versions), default=0)+1)
                     entry = dict(id=next_id, sha=digest, size=len(data),
@@ -145,6 +156,17 @@ class Archive:
                 self.state.get("next_id", 1), max(v["id"] for v in versions)+1))
             atomic(self.manifest, json.dumps(new).encode())
             self.state = new
+            return True
+
+    def sync_github(self):
+        if not self.sync_lock.acquire(blocking=False):
+            raise SyncError("Ein GitHub-Import läuft bereits.")
+        try:
+            previous = self.state
+            data = fetch_zip(self.settings, LIMIT)
+            return self.change(data=data, expected_state=previous)
+        finally:
+            self.sync_lock.release()
 
     def delete(self, number):
         with self.lock:
@@ -210,6 +232,9 @@ class Archive:
                     if len(data) != length:
                         raise ValueError
                     self.change(data=data)
+                elif path == "/github-import":
+                    changed = self.sync_github()
+                    return send("GitHub-Version aktiviert." if changed else "Website ist bereits aktuell.")
                 elif match := re.fullmatch(r"/restore/([1-9][0-9]{0,8})", path):
                     self.change(number=int(match[1]))
                 elif match := re.fullmatch(r"/delete/([1-9][0-9]{0,8})", path):
@@ -218,6 +243,8 @@ class Archive:
                     self.delete(int(match[1]))
                 else:
                     raise ValueError
+            except SyncError as exc:
+                return send(str(exc), code="400 Bad Request")
             except BAD:
                 return send("Prüfung fehlgeschlagen. Bitte ein gültiges Website-ZIP mit index.html verwenden.",
                             code="400 Bad Request")
@@ -232,7 +259,7 @@ class Archive:
             return send(target.read_bytes(), mimetypes.guess_type(target.name)[0]+"; charset=utf-8")
         state = self.state
         if path == "/state":
-            return send(json.dumps(dict(**state, token=self.token)), "application/json")
+            return send(json.dumps(dict(**state, token=self.token, github_configured=configured(self.settings))), "application/json")
         match = re.fullmatch(r"/v/([1-9][0-9]{0,8})/(.*)", path)
         if match:
             number, name = match.groups()

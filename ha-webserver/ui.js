@@ -28,6 +28,10 @@ function manage(){
   toggle.hidden=!state.active;
   toggle.textContent="Zur Website";
   $("#badge").textContent=state.active?"Aktiv V"+state.active:"";
+  $("#github-import").hidden=!state.github_configured;
+  $("#github-hint").textContent=state.github_configured
+    ?"Lädt das konfigurierte Release-ZIP, prüft es und aktiviert es. Frühere Fassungen bleiben erhalten."
+    :"Optional: GitHub-Zugang unter Einstellungen → Apps → HA Webserver → Konfiguration einrichten.";
   $("section").replaceChildren();
   const size=n=>(n/1048576).toLocaleString("de-DE",{maximumFractionDigits:2})+" MiB";
   $("#count").textContent=state.versions.length?
@@ -79,11 +83,13 @@ async function change(path,file){
   if(busy)return;
   busy=true;
   document.querySelectorAll("button").forEach(b=>b.disabled=true);
-  notice(file?"ZIP wird geprüft …":"Version wird geprüft …");
+  notice(path==="github-import"?"GitHub-Version wird geladen und geprüft …":file?"ZIP wird geprüft …":"Version wird geprüft …");
   try{
-    await request(path,{method:"POST",headers:{"X-HA-Webserver":state.token,"Content-Type":"application/zip"},body:file});
+    const response=await request(path,{method:"POST",headers:{"X-HA-Webserver":state.token,"Content-Type":"application/zip"},body:file});
     $("form").reset();
-    await refresh(path.startsWith("delete/"));
+    const result=await response.text();
+    await refresh(path.startsWith("delete/") || (path==="github-import" && result==="Website ist bereits aktuell."));
+    if(path==="github-import")notice(result);
   }catch(e){notice(e.message)}
   finally{busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false)}
 }
@@ -94,6 +100,7 @@ $("form").onsubmit=e=>{
   if(!file || file.size>33554432)return notice("Bitte eine ZIP-Datei bis 32 MiB wählen.");
   change("upload",file);
 };
+$("#github-import").onclick=()=>change("github-import");
 $("#cancel").onclick=()=>$("dialog").close();
 $("#confirm").onclick=()=>{$("dialog").close();change(pending)};
 refresh().catch(e=>notice(e.message));
