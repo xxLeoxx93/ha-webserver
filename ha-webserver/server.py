@@ -13,12 +13,12 @@ import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
-from git_source import fetch_source, render_source
+from git_source import DOCUMENT_LIMIT, RendererApprovalRequired, fetch_source, render_source
 from github_import import SyncError, configured, fetch_zip
 
 HERE = Path(__file__).parent
 MB = 1024 * 1024
-LIMIT = 32 * MB
+LIMIT = 64 * MB
 OPTIONS = Path("/data/options.json")
 SETTINGS = json.loads(OPTIONS.read_bytes()) if OPTIONS.exists() else {}
 READER_ID = SETTINGS.get("reader_id", "")
@@ -65,7 +65,7 @@ def render_document(archive):
     # the Ingress session cookie. Bundle resources into the authenticated response.
     import base64
     doc = archive.read("index.html").decode("utf-8")
-    budget = 48 * MB
+    budget = 96 * MB
 
     def embed(match):
         nonlocal budget
@@ -80,14 +80,17 @@ def render_document(archive):
         size = archive.getinfo(name).file_size
         budget -= size
         if budget < 0:
-            raise ValueError("Dokument zu groß")
+            raise SyncError("Die eingebetteten ZIP-Dateien überschreiten 96 MiB. Bilder verkleinern.")
         payload = base64.b64encode(archive.read(name)).decode("ascii")
         download = ""
         if mime == "application/octet-stream":
             download = ' download="' + name.split("/")[-1] + '"'
         return f'{attr}="data:{mime};base64,{payload}"{download}'
     pattern = r"""(?i)(?<![\w-])(src|data-img|href)\s*=\s*["'](?:\./)?([\w./-]+\.(?:js|css|svg|png|jpe?g|gif|webp|avif|ico|pdf|csv|md))["']"""
-    return re.sub(pattern, embed, doc).encode("utf-8")
+    result = re.sub(pattern, embed, doc).encode("utf-8")
+    if len(result) > DOCUMENT_LIMIT:
+        raise SyncError("Die gerenderte Website überschreitet 128 MiB. Bilder verkleinern.")
+    return result
 
 
 def atomic(path, data):
@@ -197,7 +200,10 @@ class Archive:
         new = dict(previous, paused=False)
         if data is not None:
             renderer = self.settings.get("renderer_sha256", "")
-            doc = render_source(data, renderer)
+            try:
+                doc = render_source(data, renderer)
+            except RendererApprovalRequired as exc:
+                raise SyncError("Git-Commit " + commit + "\n" + str(exc)) from None
             digest = hashlib.sha256(data).hexdigest()
             entry = next((v for v in versions if v.get("commit") == commit
                           and v["sha"] == digest), None)
@@ -306,7 +312,7 @@ class Archive:
                 if path == "/upload" and env.get("CONTENT_TYPE") == "application/zip":
                     length = int(env.get("CONTENT_LENGTH") or "0")
                     if not 0 < length <= LIMIT:
-                        return send("Bitte ein ZIP bis 32 MiB wählen.", code="413 Payload Too Large")
+                        return send("Bitte ein ZIP bis 64 MiB wählen.", code="413 Payload Too Large")
                     data = env["wsgi.input"].read(length)
                     if len(data) != length:
                         raise ValueError

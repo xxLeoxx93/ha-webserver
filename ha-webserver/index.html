@@ -22,11 +22,12 @@
   <p>Wähle ein Website-ZIP mit index.html auf der obersten Ebene. Nach der Prüfung wird sie aktiv. Frühere Fassungen bleiben erhalten.</p>
   <input id="file" type="file" accept=".zip,application/zip" required>
   <button class="primary">Prüfen und aktivieren</button>
-  <small>Nur vertrauenswürdige Website-Dateien · maximal 32 MiB</small>
+  <small>Nur vertrauenswürdige Website-Dateien · maximal 64 MiB</small>
  </form>
  <div id="github">
   <h2>GitHub</h2>
   <p id="github-hint">Optional: Website direkt aus einem GitHub-Release laden.</p>
+  <p id="github-error" role="status" hidden></p>
   <button id="github-import" type="button" class="primary" hidden>Von GitHub aktualisieren</button>
  </div>
  <h2>Versionen</h2>

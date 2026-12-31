@@ -7,7 +7,7 @@ async function request(path,opts){
   const res=await fetch("./"+path,opts);
   if(!res.ok){
     const text=await res.text();
-    throw Error(text.startsWith("<")?"Bitte Home Assistant neu öffnen.":text.slice(0,200));
+    throw Error(text.startsWith("<")?"Bitte Home Assistant neu öffnen.":text.slice(0,2000));
   }
   return res;
 }
@@ -32,10 +32,15 @@ function manage(){
   $("#github-hint").textContent=state.github_configured
     ?"Lädt das konfigurierte Release-ZIP, prüft es und aktiviert es. Frühere Fassungen bleiben erhalten."
     :"Optional: GitHub-Zugang unter Einstellungen → Apps → HA Webserver → Konfiguration einrichten.";
+  $("#github-error").hidden=true;
   if(state.markdown){
     const time=state.last_sync?new Date(state.last_sync).toLocaleString("de-DE"):"noch nie";
     $("#github-hint").textContent="Git-Markdown · "+(state.paused?"Automatik pausiert":"Automatik aktiv")+
-      " · Letzter erfolgreicher Abgleich: "+time+" "+state.last_error;
+      " · Letzter erfolgreicher Abgleich: "+time;
+    if(state.last_error){
+      $("#github-error").hidden=false;
+      $("#github-error").textContent=state.last_error;
+    }
     $("#github-import").textContent=state.paused?"Jetzt synchronisieren und Automatik fortsetzen":"Jetzt synchronisieren";
   }
   $("section").replaceChildren();
@@ -106,7 +111,7 @@ toggle.onclick=()=>refresh(main.hidden).catch(e=>notice(e.message));
 $("form").onsubmit=e=>{
   e.preventDefault();
   const file=$("#file").files[0];
-  if(!file || file.size>33554432)return notice("Bitte eine ZIP-Datei bis 32 MiB wählen.");
+  if(!file || file.size>64*1024*1024)return notice("Bitte eine ZIP-Datei bis 64 MiB wählen.");
   change("upload",file);
 };
 $("#github-import").onclick=()=>change("github-import");

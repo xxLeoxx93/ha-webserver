@@ -17,7 +17,7 @@ META_LIMIT = 1024 * 1024
 
 
 class SyncError(Exception):
-    """Only fixed, user-safe messages; never include URLs or credentials."""
+    """Only user-safe messages; never include credentials or untrusted text."""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -85,7 +85,7 @@ def fetch_zip(options, limit, opener=None):
         asset = matches[0]
         size, asset_id = asset.get("size"), asset.get("id")
         if type(size) is not int or not 0 < size <= limit:
-            raise SyncError("GitHub-ZIP ist leer oder größer als 32 MiB.")
+            raise SyncError(f"GitHub-ZIP ist leer oder überschreitet das Limit ({limit / (1024*1024):g} MiB).")
         if type(asset_id) is not int or asset_id <= 0:
             raise SyncError("GitHub-Datei-ID ungültig.")
         digest = asset.get("digest")

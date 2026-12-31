@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1
+
+- ZIP-Import bis 64 MiB, gerenderte Website bis 128 MiB; Git-Quellarchiv weiterhin bis 64 MiB.
+- Renderer-Freigabe mit konkretem Git-Commit, kopierbarer SHA-256-Prüfsumme und Anleitung in der App. Die bisherige Website bleibt bei fehlender Freigabe aktiv.
+
 ## 1.4.0
 
 - Optionaler Git-Markdown-Modus mit freizugebendem Renderer und automatischem Abgleich.

@@ -199,6 +199,20 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(json.loads(result)["github_configured"])
         self.assertNotIn(b"fake_test_token", result)
 
+    def test_new_zip_limit_and_rendered_limit(self):
+        from server import LIMIT, DOCUMENT_LIMIT, render_document
+        self.assertEqual(LIMIT, 64 * 1024 * 1024)
+        self.assertEqual(DOCUMENT_LIMIT, 128 * 1024 * 1024)
+        # A ZIP that exceeds the former 32 MiB limit still imports successfully.
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as archive:
+            archive.writestr("index.html", "<html>new</html>")
+            archive.writestr("asset.bin", bytes(33 * 1024 * 1024))
+        self.assertEqual(self.request("/upload", body=out.getvalue())[0], "200 OK")
+        with zipfile.ZipFile(io.BytesIO(self.new)) as archive:
+            with patch("server.DOCUMENT_LIMIT", 1), self.assertRaisesRegex(SyncError, "128 MiB"):
+                render_document(archive)
+
     def test_manual_upload_still_works(self):
         self.assertEqual(self.request("/upload", body=self.new)[0], "200 OK")
         self.assertEqual(self.archive.state["active"], 2)

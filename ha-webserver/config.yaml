@@ -1,7 +1,7 @@
 name: HA Webserver
 slug: ha_webserver
 description: Git-Markdown und statische ZIP-Websites mit Versionsarchiv
-version: "1.4.0"
+version: "1.4.1"
 arch: [amd64, aarch64]
 startup: application
 boot: auto

@@ -12,6 +12,23 @@ from urllib.request import build_opener, Request
 from github_import import API, DEADLINE, META_LIMIT, NoRedirect, SyncError, TIMEOUT, read_limited
 
 MB = 1024 * 1024
+SOURCE_LIMIT = 64 * MB
+DOCUMENT_LIMIT = 128 * MB
+
+
+class RendererApprovalRequired(SyncError):
+    def __init__(self, digest, missing):
+        reason = ("Die Freigabe für build.py fehlt oder ist ungültig." if missing else
+                  "Der Renderer (build.py) wurde geändert.")
+        super().__init__(
+            reason + " Die bisherige Website bleibt aktiv.\n"
+            "1. Prüfe den Renderer und seine Frontend-Dateien im neuen Git-Stand. "
+            "Nur vertrauenswürdigen Code freigeben.\n"
+            "2. Home Assistant → Einstellungen → Apps → HA Webserver → Konfiguration: "
+            "Trage nach der Prüfung bei renderer_sha256 diese Prüfsumme ein:\n"
+            + digest + "\n"
+            "3. Speichern, App neu starten und unter Versionen erneut synchronisieren."
+        )
 
 
 def fetch_source(settings, current=None, opener=None):
@@ -47,7 +64,7 @@ def fetch_source(settings, current=None, opener=None):
                 raise SyncError("GitHub-Quellarchiv nicht verfügbar.") from None
         response = opener.open(Request(url, headers=common), timeout=TIMEOUT)
     with response:
-        return commit, read_limited(response, 64 * MB, deadline)
+        return commit, read_limited(response, SOURCE_LIMIT, deadline)
 
 
 def unpack(data, root):
@@ -84,21 +101,23 @@ def render_source(data, approved):
     import tempfile
 
     try:
-        if not re.fullmatch("[a-f0-9]{64}", approved):
-            raise SyncError("Freigabe für den Renderer fehlt.")
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             unpack(data, root)
             code = root / "build.py"
-            if hashlib.sha256(code.read_bytes()).hexdigest() != approved:
-                raise SyncError("Renderer geändert. Code vor Freigabe prüfen.")
+            digest = hashlib.sha256(code.read_bytes()).hexdigest()
+            if digest != approved:
+                raise RendererApprovalRequired(
+                    digest, not isinstance(approved, str) or not re.fullmatch("[a-f0-9]{64}", approved))
             # No repository imports, site customizations, inherited credentials or shell.
             # The approved program is trusted code, not an OS sandbox.
             doc = subprocess.run([sys.executable, "-I", "-S", "-B", str(code), "--ingress"],
                                  cwd=root, env={}, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  timeout=45, check=True).stdout
-            if len(doc) > 64 * MB or not doc.lower().startswith(b"<!doctype html"):
+            if len(doc) > DOCUMENT_LIMIT:
+                raise SyncError("Die gerenderte Website überschreitet 128 MiB. Bilder verkleinern; die bisherige Website bleibt aktiv.")
+            if not doc.lower().startswith(b"<!doctype html"):
                 raise ValueError
             doc.decode("utf-8")
             return doc

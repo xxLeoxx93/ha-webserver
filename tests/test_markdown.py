@@ -63,6 +63,37 @@ class Markdown(unittest.TestCase):
                 render_source(data, PIN)
             run.assert_not_called()
 
+    def test_renderer_approval_guidance_keeps_active_and_reports_received_hash(self):
+        changed = CODE + b"\n# reviewed change"
+        digest = hashlib.sha256(changed).hexdigest()
+        self.sync()
+        previous = self.app.manifest.read_bytes()
+        for pin in (PIN, "", None):
+            self.app.settings = dict(CONFIG, renderer_sha256=pin)
+            with patch("server.fetch_source", return_value=("b"*40, snapshot(code=changed))), \
+                    patch("subprocess.run") as run:
+                status, body = self.request("/github-import", "POST", user="admin")
+                self.assertEqual(status, "400 Bad Request")
+                run.assert_not_called()
+            self.assertIn(digest.encode(), body)
+            self.assertIn(b"renderer_sha256", body)
+            self.assertIn(b"Git-Commit " + b"b"*40, body)
+            self.assertIn(b"Konfiguration", body)
+            self.assertEqual(previous, self.app.manifest.read_bytes())
+            self.assertEqual(json.loads(self.request("/state", user="admin")[1])["last_error"],
+                             body.decode())
+            self.assertIn(b"first", self.request()[1])
+        self.app.settings = dict(CONFIG, renderer_sha256=digest)
+        with patch("server.fetch_source", return_value=("b"*40, snapshot(b"new", code=changed))):
+            self.assertEqual(self.request("/github-import", "POST", user="admin")[0], "200 OK")
+        self.assertIn(b"new", self.request()[1])
+        self.assertFalse(self.app.last_error)
+
+    def test_rendered_size_limit_is_reported(self):
+        self.assertEqual(__import__("git_source").DOCUMENT_LIMIT, 128 * 1024 * 1024)
+        with patch("git_source.DOCUMENT_LIMIT", 15), self.assertRaisesRegex(SyncError, "128 MiB"):
+            render_source(snapshot(b"too long"), PIN)
+
     def test_update_restart_outage_and_restore(self):
         self.sync()
         self.sync("b"*40, b"second")

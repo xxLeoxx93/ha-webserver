@@ -72,11 +72,17 @@ validate links, media and structure, escape markup, and pin any JS, CSS,
 templates and other executable inputs **inside the approved code**.
 Do not import or execute project code or shell commands from content.
 A renderer change requires a new review and manual digest update.
+If synchronization reports a missing or changed renderer, the admin UI shows
+the exact Git commit and received SHA-256. Review that commit's renderer and
+frontend dependencies first. Then copy the verified digest into
+`renderer_sha256` under Settings → Apps → HA Webserver → Configuration.
+Save, restart, and synchronize again. The active version is retained until
+validation succeeds. Displaying a digest does not approve any code.
 Markdown-only changes need just a push.
 
 On validation failure exit nonzero. On success write only self-contained
 UTF-8 HTML beginning with `<!doctype html>` to stdout. Scripts and styles
-use data URLs within the existing sandbox. Limits are 45 seconds, 64 MiB
+use data URLs within the existing sandbox. Limits are 45 seconds, 128 MiB
 HTML, 64 MiB compressed sources, 200 MiB expanded tar including metadata,
 4,000 entries and 64 MiB per file. Git LFS and submodules are not resolved.
 
@@ -139,7 +145,7 @@ Reference assets with quoted, relative paths.
 
 Use one UTF-8 entry page with fragment links for navigation. Common local stylesheet, classic script and image references in the HTML are embedded for Ingress. Use inline data URLs for local CSS images and fonts. Bundle JavaScript into one classic script without module imports. Server-side code, separate HTML routes, external requests and JavaScript fetches are outside the supported format. An optional `SHA256SUMS.txt` must cover all ZIP files except itself.
 
-Limits are 32 MiB for the ZIP, 200 MiB uncompressed, 64 MiB per file, 4,000 entries and 48 MiB of assets before embedding. Use standard stored or Deflate compression.
+Limits are 64 MiB for the ZIP, 200 MiB uncompressed, 64 MiB per file, 4,000 entries, 96 MiB of assets before embedding and 128 MiB for the final HTML. Larger documents require more RAM on the server and in the browser. Use standard stored or Deflate compression.
 
 ## Free up space
 
