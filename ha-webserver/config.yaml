@@ -1,7 +1,7 @@
 name: HA Webserver
 slug: ha_webserver
-description: Statische Website mit ZIP-Import, Vorschau und Wiederherstellung
-version: "1.3.0"
+description: Git-Markdown und statische ZIP-Websites mit Versionsarchiv
+version: "1.4.0"
 arch: [amd64, aarch64]
 startup: application
 boot: auto
@@ -13,9 +13,16 @@ panel_icon: mdi:book-open-page-variant
 panel_admin: false
 options:
   reader_id: ""
+  git_markdown: false
+  git_branch: main
+  git_interval: 5
 schema:
   reader_id: str
   github_repository: str?
   github_tag: str?
   github_asset: str?
   github_token: password?
+  git_markdown: bool?
+  git_branch: str?
+  git_interval: int(1,1440)?
+  renderer_sha256: str?

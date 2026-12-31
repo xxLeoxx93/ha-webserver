@@ -32,6 +32,12 @@ function manage(){
   $("#github-hint").textContent=state.github_configured
     ?"Lädt das konfigurierte Release-ZIP, prüft es und aktiviert es. Frühere Fassungen bleiben erhalten."
     :"Optional: GitHub-Zugang unter Einstellungen → Apps → HA Webserver → Konfiguration einrichten.";
+  if(state.markdown){
+    const time=state.last_sync?new Date(state.last_sync).toLocaleString("de-DE"):"noch nie";
+    $("#github-hint").textContent="Git-Markdown · "+(state.paused?"Automatik pausiert":"Automatik aktiv")+
+      " · Letzter erfolgreicher Abgleich: "+time+" "+state.last_error;
+    $("#github-import").textContent=state.paused?"Jetzt synchronisieren und Automatik fortsetzen":"Jetzt synchronisieren";
+  }
   $("section").replaceChildren();
   const size=n=>(n/1048576).toLocaleString("de-DE",{maximumFractionDigits:2})+" MiB";
   $("#count").textContent=state.versions.length?
@@ -45,6 +51,7 @@ function manage(){
     title.textContent="V"+v.id+(active?" · Aktiv":"");
     const info=document.createElement("small");
     info.textContent=new Date(v.date).toLocaleString("de-DE",{dateStyle:"medium",timeStyle:"short"})+" · "+size(v.size);
+    if(v.commit)info.textContent+=" · Git "+v.commit;
     text.append(title,info);
     const open=document.createElement("button");
     open.textContent=active?"Öffnen":"Vorschau";
@@ -53,16 +60,18 @@ function manage(){
     link.href="./v/"+v.id+"/export.zip";
     link.download="website-v"+v.id+".zip";
     link.textContent="ZIP laden";
-    row.append(text,open,link);
+    row.append(text,open);
+    if(!v.commit)row.append(link);
     if(!active){
       const restore=document.createElement("button");
       restore.textContent="Wiederherstellen";
       restore.onclick=()=>confirmAction("restore",v.id,"Wiederherstellen",
-        "V"+v.id+" wird die aktive Website. V"+state.active+" bleibt im Archiv.");
+        "V"+v.id+" wird die aktive Website. V"+state.active+" bleibt im Archiv."+
+        (state.markdown?" Die Automatik pausiert bis zum manuellen Abgleich.":""));
       const remove=document.createElement("button");
       remove.textContent="Löschen";
       remove.onclick=()=>confirmAction("delete",v.id,"Löschen",
-        "V"+v.id+" und die zugehörige ZIP werden endgültig gelöscht.");
+        "V"+v.id+" und die gespeicherten Dateien werden endgültig gelöscht.");
       row.append(restore,remove);
     }
     $("section").append(row);
@@ -93,7 +102,7 @@ async function change(path,file){
   }catch(e){notice(e.message)}
   finally{busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false)}
 }
-toggle.onclick=()=>main.hidden?manage():view(state.active);
+toggle.onclick=()=>refresh(main.hidden).catch(e=>notice(e.message));
 $("form").onsubmit=e=>{
   e.preventDefault();
   const file=$("#file").files[0];

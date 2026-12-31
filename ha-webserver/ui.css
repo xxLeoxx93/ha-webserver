@@ -26,3 +26,4 @@ article div{flex:1 1 200px}
 dialog{max-width:min(94%,460px);color:inherit}
 dialog::backdrop{background:#142c2970}
 @media(max-width:520px){header{padding:6px 8px}header strong{font-size:.9rem}button,a{padding:8px;font-size:.875rem}article div{flex-basis:100%}form,article{padding:14px}}
+article small{overflow-wrap:anywhere}

@@ -1,4 +1,4 @@
-"""Private HA Ingress app. ZIP files are immutable, the manifest is the commit point."""
+"""Private HA Ingress app. Source snapshots and ZIPs are immutable, the manifest is the commit point."""
 import hashlib
 import io
 import json
@@ -13,6 +13,7 @@ import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
+from git_source import fetch_source, render_source
 from github_import import SyncError, configured, fetch_zip
 
 HERE = Path(__file__).parent
@@ -114,12 +115,35 @@ class Archive:
         self.lock = threading.Lock()
         self.sync_lock = threading.Lock()
         self.settings = SETTINGS if settings is None else settings
+        self.markdown = self.settings.get("git_markdown", False)
+        self.last_error = ""
+        self.cache = (None, None)
+        self.render_lock = threading.Lock()
         self.token = secrets.token_hex(24)
         self.state = (json.loads(self.manifest.read_bytes()) if self.manifest.exists()
                       else {"active": None, "versions": []})
 
     def file(self, digest):
         return self.root / (digest + ".zip")
+
+    def source(self, item):
+        return self.root / (item["sha"] + ".tar.gz")
+
+    def document(self, item, verify=False):
+        if "commit" not in item:
+            with zipfile.ZipFile(self.file(item["sha"])) as archive:
+                return render_document(archive)
+        with self.render_lock:
+            digest = item["sha"]
+            if not verify and self.cache[0] == digest:
+                return self.cache[1]
+            data = self.source(item).read_bytes()
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError
+            doc = render_source(data, item["renderer"])
+            if self.state["active"] == item["id"]:
+                self.cache = (digest, doc)
+            return doc
 
     def change(self, data=None, number=None, expected_state=None):
         with self.lock:
@@ -146,23 +170,79 @@ class Archive:
                 entry = next((v for v in versions if v["id"] == number), None)
                 if entry is None:
                     raise ValueError
-                path = self.file(entry["sha"])
-                if hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha"]:
-                    raise ValueError
-                validate(path)
-                with zipfile.ZipFile(path) as archive:
-                    render_document(archive)
-            new = dict(active=entry["id"], versions=versions, next_id=max(
+                if "commit" in entry:
+                    self.document(entry, verify=True)
+                else:
+                    path = self.file(entry["sha"])
+                    if hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha"]:
+                        raise ValueError
+                    validate(path)
+                    self.document(entry)
+            new = dict(self.state, active=entry["id"], versions=versions, next_id=max(
                 self.state.get("next_id", 1), max(v["id"] for v in versions)+1))
+            if self.markdown:
+                new["paused"] = True
             atomic(self.manifest, json.dumps(new).encode())
             self.state = new
             return True
 
-    def sync_github(self):
+    def sync_markdown(self, previous):
+        versions = previous["versions"]
+        active = next((v for v in versions if v["id"] == previous["active"]), {})
+        current = active.get("commit")
+        if current and (not self.source(active).exists() or
+                        hashlib.sha256(self.source(active).read_bytes()).hexdigest() != active["sha"]):
+            current = None
+        commit, data = fetch_source(self.settings, current)
+        new = dict(previous, paused=False)
+        if data is not None:
+            renderer = self.settings.get("renderer_sha256", "")
+            doc = render_source(data, renderer)
+            digest = hashlib.sha256(data).hexdigest()
+            entry = next((v for v in versions if v.get("commit") == commit
+                          and v["sha"] == digest), None)
+            if entry is None:
+                number = previous.get("next_id", max((v["id"] for v in versions), default=0)+1)
+                entry = dict(id=number, commit=commit, renderer=renderer, sha=digest,
+                             size=len(data), date=datetime.now(timezone.utc).isoformat())
+                new.update(versions=[entry, *versions], next_id=number+1)
+            new["active"] = entry["id"]
+        new["last_sync"] = datetime.now(timezone.utc).isoformat()
+        with self.lock:
+            if self.state is not previous:
+                raise SyncError("Archiv wurde zwischenzeitlich geändert.")
+            if data is not None:
+                atomic(self.source(entry), data)
+            atomic(self.manifest, json.dumps(new).encode())
+            self.state = new
+            if data is not None:
+                self.cache = (digest, doc)
+        return data is not None
+
+    def poll(self, stop):
+        while not stop.is_set():
+            try:
+                self.sync_github(automatic=True)
+            except SyncError:
+                pass  # Status is visible in the admin UI. Retry next interval.
+            stop.wait(60 * max(1, min(1440, int(self.settings.get("git_interval", 5)))))
+
+    def sync_github(self, automatic=False):
         if not self.sync_lock.acquire(blocking=False):
             raise SyncError("Ein GitHub-Import läuft bereits.")
         try:
             previous = self.state
+            if self.markdown:
+                if automatic and previous.get("paused"):
+                    return False
+                try:
+                    changed = self.sync_markdown(previous)
+                except Exception as exc:
+                    self.last_error = str(exc) if isinstance(exc, SyncError) else (
+                        "Git-Abgleich fehlgeschlagen. Zugang, Quellen und Speicherplatz prüfen.")
+                    raise SyncError(self.last_error) from None
+                self.last_error = ""
+                return changed
             data = fetch_zip(self.settings, LIMIT)
             return self.change(data=data, expected_state=previous)
         finally:
@@ -180,7 +260,7 @@ class Archive:
             atomic(self.manifest, json.dumps(new).encode())
             self.state = new
             if not any(v["sha"] == entry["sha"] for v in new["versions"]):
-                self.file(entry["sha"]).unlink(missing_ok=True)
+                (self.source(entry) if "commit" in entry else self.file(entry["sha"])).unlink(missing_ok=True)
 
     def __call__(self, env, start):
         method = env["REQUEST_METHOD"]
@@ -214,9 +294,8 @@ class Archive:
             if not item:
                 return send("Noch keine Dokumentation verfügbar.")
             try:
-                with zipfile.ZipFile(self.file(item["sha"])) as archive:
-                    return send(render_document(archive), "text/html; charset=utf-8", doc=True)
-            except (OSError, *BAD):
+                return send(self.document(item), "text/html; charset=utf-8", doc=True)
+            except (OSError, SyncError, *BAD):
                 return send("Dokumentation nicht verfügbar.", code="503 Service Unavailable")
         if "system-admin" not in {g.strip() for g in groups}:
             return send("Kein Zugriff.", code="403 Forbidden")
@@ -259,7 +338,8 @@ class Archive:
             return send(target.read_bytes(), mimetypes.guess_type(target.name)[0]+"; charset=utf-8")
         state = self.state
         if path == "/state":
-            return send(json.dumps(dict(**state, token=self.token, github_configured=configured(self.settings))), "application/json")
+            return send(json.dumps(dict(**state, token=self.token, github_configured=self.markdown or configured(self.settings),
+                                        markdown=self.markdown, last_error=self.last_error)), "application/json")
         match = re.fullmatch(r"/v/([1-9][0-9]{0,8})/(.*)", path)
         if match:
             number, name = match.groups()
@@ -267,6 +347,10 @@ class Archive:
             if item:
                 source = self.file(item["sha"])
                 try:
+                    if "commit" in item:
+                        if name in ("", "index.html"):
+                            return send(self.document(item), "text/html; charset=utf-8", doc=True)
+                        return send("Nicht gefunden", code="404 Not Found")
                     if name == "export.zip":
                         return send(source.read_bytes(), "application/zip", extra=[
                             ("Content-Disposition", f'attachment; filename="website-v{number}.zip"')])
@@ -280,7 +364,7 @@ class Archive:
                             extra = [("Content-Disposition", "attachment")] if mime == "application/pdf" else []
                             body = render_document(archive) if name == "index.html" else archive.read(name)
                             return send(body, mime, doc=True, extra=extra)
-                except (OSError, *BAD):
+                except (OSError, SyncError, *BAD):
                     return send("Datei fehlt oder ist beschädigt.", code="404 Not Found")
         return send("Nicht gefunden", code="404 Not Found")
 
@@ -288,5 +372,8 @@ class Archive:
 if __name__ == "__main__":
     from waitress import serve
     os.umask(0o077)
-    serve(Archive("/data/archive"), host="0.0.0.0", port=8099,
+    app = Archive("/data/archive")
+    if app.markdown:
+        threading.Thread(target=app.poll, args=(threading.Event(),), daemon=True).start()
+    serve(app, host="0.0.0.0", port=8099,
           threads=3, max_request_body_size=LIMIT+1, expose_tracebacks=False)
